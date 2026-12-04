@@ -1,0 +1,125 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* =========================================================
+   Global base styles
+   ========================================================= */
+@layer base {
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 min-h-screen;
+    overflow-x: hidden;
+  }
+
+  /* Tabular numbers for all stats / counters */
+  .tabular, .tabular-nums { font-variant-numeric: tabular-nums; }
+
+  /* Focus ring */
+  *:focus-visible {
+    @apply outline-none ring-2 ring-primary-500 ring-offset-2;
+  }
+
+  button, a, input, textarea, select {
+    touch-action: manipulation;
+  }
+}
+
+/* =========================================================
+   Flashcard 3D flip
+   ========================================================= */
+@layer components {
+  .card-scene {
+    perspective: 1000px;
+  }
+
+  .card-inner {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transform-style: preserve-3d;
+    transition: transform 0.55s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .card-inner.flipped {
+    transform: rotateY(180deg);
+  }
+
+  .card-face {
+    position: absolute;
+    inset: 0;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+  }
+
+  .card-face-back {
+    transform: rotateY(180deg);
+  }
+}
+
+/* =========================================================
+   View Transitions — Reduced Motion Guard
+   ========================================================= */
+@layer utilities {
+  @media (prefers-reduced-motion: reduce) {
+    .card-inner { transition: none !important; }
+    ::view-transition-old(*),
+    ::view-transition-new(*) { animation: none !important; }
+  }
+}
+
+/* =========================================================
+   View Transition animations
+   ========================================================= */
+:root {
+  --duration-exit: 150ms;
+  --duration-enter: 210ms;
+  --duration-move: 400ms;
+}
+
+@keyframes vt-slide-from-right {
+  from { transform: translateX(40px); opacity: 0; }
+  to   { transform: translateX(0);    opacity: 1; }
+}
+@keyframes vt-fade-in  { from { opacity: 0; } to { opacity: 1; } }
+@keyframes vt-fade-out { from { opacity: 1; } to { opacity: 0; } }
+
+@keyframes vt-slide-up {
+  from { transform: translateY(12px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+::view-transition-old(fade-out) { animation: var(--duration-exit) ease-out both vt-fade-out; }
+::view-transition-new(fade-in) { animation: var(--duration-enter) ease-out var(--duration-exit) both vt-fade-in; }
+::view-transition-new(slide-up) { animation: var(--duration-enter) ease-out var(--duration-exit) both vt-slide-up; }
+::view-transition-old(nav-forward) {
+  animation: var(--duration-exit) ease-in both vt-fade-out;
+}
+::view-transition-new(nav-forward) {
+  animation: var(--duration-enter) ease-out var(--duration-exit) both vt-slide-from-right;
+}
+
+::view-transition-old(nav-back) {
+  animation: var(--duration-exit) ease-in both vt-fade-out;
+}
+::view-transition-new(nav-back) {
+  animation: var(--duration-enter) ease-out var(--duration-exit) both vt-slide-from-right;
+}
+
+::view-transition { pointer-events: none; }
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { @apply bg-transparent; }
+::-webkit-scrollbar-thumb { @apply bg-slate-200 rounded-full; }
+::-webkit-scrollbar-thumb:hover { @apply bg-slate-300; }

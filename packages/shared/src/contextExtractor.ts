@@ -1,0 +1,1 @@
+export { extractContextSentence } from './sentenceExtractor';
