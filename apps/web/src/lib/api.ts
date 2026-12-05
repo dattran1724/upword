@@ -76,6 +76,23 @@ export async function updateSRSProgress(
   if (error) throw error;
 }
 
+export async function adjustWrongCount(id: string, delta: number): Promise<number> {
+  const { data: vocab, error: fetchError } = await supabase
+    .from('vocabularies')
+    .select('wrong_count')
+    .eq('id', id)
+    .single();
+  if (fetchError) throw fetchError;
+
+  const nextCount = Math.max(0, ((vocab.wrong_count as number | null) ?? 0) + delta);
+  const { error: updateError } = await supabase
+    .from('vocabularies')
+    .update({ wrong_count: nextCount })
+    .eq('id', id);
+  if (updateError) throw updateError;
+  return nextCount;
+}
+
 export async function resetNextReviewForWords(wordIds: string[]): Promise<void> {
   if (wordIds.length === 0) return;
   const { error } = await supabase
@@ -101,7 +118,7 @@ export async function enrichVocab(payload: {
   if (!session) throw new Error('Not authenticated');
 
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
-  const url = `${supabaseUrl}/functions/v1/enrich-vocab`;
+  const url = `${supabaseUrl}/functions/v1/hyper-action`;
 
   const res = await fetch(url, {
     method: 'POST',

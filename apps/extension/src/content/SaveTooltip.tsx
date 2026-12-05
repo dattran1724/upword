@@ -3,8 +3,6 @@ import { useEffect, useRef, useState } from 'react';
 interface EnrichedWord {
   word?: string;
   meaning_vi: string;
-  meanings_vi?: string[];
-  toeic_context_meaning?: string | null;
   context_sentence?: string | null;
   [key: string]: unknown;
 }
@@ -34,6 +32,7 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
   const [state, setState] = useState<State>('loading');
   const [enriched, setEnriched] = useState<EnrichedWord | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [errorAction, setErrorAction] = useState<'lookup' | 'save' | null>(null);
   const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const scheduleAutoDismiss = (ms: number) => {
@@ -44,6 +43,7 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
   const loadTranslation = async () => {
     setState('loading');
     setErrorMsg('');
+    setErrorAction(null);
     try {
       const response = await sendBackground<{
         success: boolean;
@@ -64,6 +64,7 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
       setState('ready');
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error));
+      setErrorAction('lookup');
       setState('error');
     }
   };
@@ -78,6 +79,8 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
   const handleSave = async () => {
     if (!enriched || state !== 'ready') return;
     setState('saving');
+    setErrorMsg('');
+    setErrorAction(null);
     try {
       const response = await sendBackground<{
         success: boolean;
@@ -97,7 +100,8 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
       scheduleAutoDismiss(3000);
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error));
-      setState('error');
+      setErrorAction('save');
+      setState('ready');
     }
   };
 
@@ -112,12 +116,6 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
     );
   }
 
-  const meanings = enriched?.meanings_vi?.length
-    ? enriched.meanings_vi
-    : enriched?.meaning_vi
-      ? [enriched.meaning_vi]
-      : [];
-
   return (
     <section className="upword-card" aria-label={`Tra nghĩa từ ${word}`}>
       <header className="upword-header">
@@ -127,45 +125,36 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
         </button>
       </header>
 
-      {state === 'loading' && (
-        <p className="upword-status" role="status" aria-live="polite">
-          <span className="upword-spinner" />
-          Đang tra nghĩa đầy đủ…
-        </p>
-      )}
+      <div className="upword-content">
+        {state === 'loading' && (
+          <p className="upword-status" role="status" aria-live="polite">
+            <span className="upword-spinner" />
+            Đang tra nghĩa và ví dụ…
+          </p>
+        )}
 
-      {state === 'error' && (
-        <div className="upword-error" role="alert">
-          <p>{errorMsg}</p>
-          <button type="button" className="upword-retry" onClick={() => void loadTranslation()}>
-            Thử tra lại
-          </button>
-        </div>
-      )}
-
-      {enriched && (
-        <>
-          <div className="upword-section-title">Các nghĩa phổ biến</div>
-          <ol className="upword-meanings">
-            {meanings.map((meaning, index) => (
-              <li key={`${index}-${meaning}`}>
-                <span className="upword-meaning-index">{index + 1}.</span>
-                <span>{meaning}</span>
-              </li>
-            ))}
-          </ol>
-
-          <div className="upword-context-panel">
-            <div className="upword-section-title">Nghĩa trong ngữ cảnh này</div>
-            <p>{enriched.toeic_context_meaning || enriched.meaning_vi}</p>
-            {(enriched.context_sentence || contextSentence) && (
-              <p className="upword-context-sentence">
-                “{enriched.context_sentence || contextSentence}”
-              </p>
+        {(state === 'error' || errorAction === 'save') && (
+          <div className="upword-error" role="alert">
+            <p>{errorMsg}</p>
+            {errorAction !== 'save' && (
+              <button type="button" className="upword-retry" onClick={() => void loadTranslation()}>
+                Thử tra lại
+              </button>
             )}
           </div>
-        </>
-      )}
+        )}
+
+        {enriched && (
+          <>
+            <div className="upword-section-title">Nghĩa</div>
+            <p className="upword-meaning">{enriched.meaning_vi}</p>
+            <div className="upword-example">
+              <div className="upword-section-title">Ví dụ</div>
+              <p>{enriched.context_sentence || contextSentence}</p>
+            </div>
+          </>
+        )}
+      </div>
 
       <div className="upword-row">
         <button
@@ -180,7 +169,7 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
               Đang lưu…
             </>
           ) : (
-            '+ Lưu vào UpWORD'
+            errorAction === 'save' ? 'Thử lưu lại' : '+ Lưu vào UpWORD'
           )}
         </button>
       </div>

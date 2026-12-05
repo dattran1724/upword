@@ -1,11 +1,12 @@
 import { NavLink, useNavigate } from 'react-router-dom';
-import { BookOpen, LayoutDashboard, FlipHorizontal, GraduationCap, LogOut } from 'lucide-react';
+import { BookOpen, LayoutDashboard, FlipHorizontal, GraduationCap, LogOut, Zap } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
 const NAV_ITEMS = [
   { to: '/vocab',  icon: LayoutDashboard, label: 'Từ vựng' },
   { to: '/review', icon: FlipHorizontal,  label: 'Ôn tập'  },
   { to: '/test',   icon: GraduationCap,   label: 'Kiểm tra' },
+  { to: '/sprint', icon: Zap,             label: 'Cấp tốc', badge: true },
 ];
 
 export function Sidebar() {
@@ -31,7 +32,7 @@ export function Sidebar() {
 
       {/* Navigation */}
       <nav className="flex w-full items-stretch justify-around px-2 md:flex-1 md:flex-col md:justify-start md:gap-1 md:px-3 md:py-4 md:overflow-y-auto">
-        {NAV_ITEMS.map(({ to, icon: Icon, label }) => (
+        {NAV_ITEMS.map(({ to, icon: Icon, label, badge }) => (
           <NavLink
             key={to}
             to={to}
@@ -47,6 +48,11 @@ export function Sidebar() {
               <>
                 <Icon className={`w-4.5 h-4.5 ${isActive ? 'text-primary-600' : 'text-slate-400'}`} strokeWidth={2} />
                 {label}
+                {badge && (
+                  <span className="ml-auto hidden rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700 md:inline-flex">
+                    GO
+                  </span>
+                )}
               </>
             )}
           </NavLink>

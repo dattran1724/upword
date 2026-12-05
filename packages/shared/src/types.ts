@@ -24,6 +24,7 @@ export interface VocabularyItem {
   repetitions: number;
   interval: number;
   ease_factor: number;
+  wrong_count?: number;
   next_review_at: string;
   created_at: string;
 }
@@ -70,7 +71,7 @@ export interface SRSCalculationResult {
   next_review_at: Date;
 }
 
-export type QuestionType = 'multiple_choice' | 'cloze';
+export type QuestionType = 'multiple_choice' | 'cloze' | 'cloze_typing' | 'audio_dictation';
 
 export interface QuizQuestion {
   id: string;

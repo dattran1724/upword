@@ -20,7 +20,7 @@ warmStorageCache().then(() => {
   console.log('[UpWORD BG] Storage cache warmed, Supabase client ready.');
 });
 
-const EDGE_FUNCTION_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/enrich-vocab`;
+const EDGE_FUNCTION_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/hyper-action`;
 
 // ─── Message Router ───────────────────────────────────────────────────────────
 
@@ -103,6 +103,7 @@ async function requestEnrichment(
       word: payload.word.trim(),
       context_sentence: payload.context_sentence,
       source_url: payload.source_url,
+      mode: 'quick',
     }),
   });
 
@@ -158,19 +159,9 @@ async function persistEnrichedVocabulary(
   const record = {
     user_id: userId,
     word: (enriched.word as string)?.trim() || payload.word.trim(),
-    phonetic: enriched.phonetic as string || null,
-    audio_url: enriched.audio_url as string || null,
-    part_of_speech: enriched.part_of_speech as string || null,
     meaning_vi: enriched.meaning_vi as string || '',
-    meanings_vi: Array.isArray(enriched.meanings_vi)
-      ? enriched.meanings_vi
-      : [enriched.meaning_vi as string || ''],
-    toeic_context_meaning: enriched.toeic_context_meaning as string || null,
     context_sentence: enriched.context_sentence as string || payload.context_sentence?.trim() || null,
     source_url: enriched.source_url as string || payload.source_url?.trim() || null,
-    word_family: enriched.word_family ?? null,
-    collocations: enriched.collocations ?? null,
-    synonyms: enriched.synonyms ?? null,
   };
 
   const { data: existing, error: findError } = await supabase

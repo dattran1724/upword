@@ -133,18 +133,29 @@ function renderTooltip(opts: {
 
   const container = document.createElement('div');
   container.id = 'upword-tooltip-container';
-  const tooltipWidth = Math.min(360, window.innerWidth - 16);
-  const estimatedHeight = Math.min(400, window.innerHeight - 16);
-  const left = Math.max(8, Math.min(opts.selectionRect.left, window.innerWidth - tooltipWidth - 8));
-  const top = opts.selectionRect.bottom + 8 + estimatedHeight > window.innerHeight
-    ? Math.max(8, opts.selectionRect.top - estimatedHeight - 8)
-    : opts.selectionRect.bottom + 8;
+  const margin = 8;
+  const gap = 8;
+  const tooltipWidth = Math.min(360, window.innerWidth - margin * 2);
+  const left = Math.max(
+    margin,
+    Math.min(opts.selectionRect.left, window.innerWidth - tooltipWidth - margin),
+  );
+  const spaceBelow = window.innerHeight - opts.selectionRect.bottom - gap - margin;
+  const spaceAbove = opts.selectionRect.top - gap - margin;
+  const placeBelow = spaceBelow >= spaceAbove;
+  const availableHeight = Math.max(
+    120,
+    Math.min(window.innerHeight - margin * 2, placeBelow ? spaceBelow : spaceAbove),
+  );
+  const top = placeBelow
+    ? opts.selectionRect.bottom + gap
+    : Math.max(margin, opts.selectionRect.top - gap - availableHeight);
   container.style.cssText = `
     position: fixed;
     left: ${left}px;
     top: ${top}px;
     width: ${tooltipWidth}px;
-    max-height: calc(100vh - 16px);
+    --upword-max-height: ${availableHeight}px;
     pointer-events: all;
     opacity: 0;
     transform: translateY(-6px);
@@ -180,7 +191,7 @@ const SHADOW_STYLES = `
   .upword-card {
     display: flex;
     flex-direction: column;
-    max-height: inherit;
+    max-height: var(--upword-max-height);
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 18px;
@@ -201,7 +212,7 @@ const SHADOW_STYLES = `
   }
 
   .upword-section-title {
-    margin: 12px 0 6px;
+    margin: 10px 0 5px;
     color: #475569;
     font-size: 12px;
     font-weight: 700;
@@ -214,49 +225,36 @@ const SHADOW_STYLES = `
     overflow-wrap: anywhere;
   }
 
-  .upword-meanings {
-    display: grid;
-    gap: 5px;
-    max-height: 160px;
+  .upword-content {
+    min-height: 0;
+    flex: 1;
     overflow-y: auto;
-    padding: 0 4px 0 0;
-    list-style: none;
+    overscroll-behavior: contain;
+  }
+
+  .upword-meaning {
     color: #334155;
     font-size: 13px;
   }
 
-  .upword-meanings li {
-    display: grid;
-    grid-template-columns: 18px minmax(0, 1fr);
-    gap: 4px;
+  .upword-status .upword-spinner {
+    border-color: #cbd5e1;
+    border-top-color: #10b981;
   }
 
-  .upword-meaning-index {
-    color: #059669;
-    font-weight: 700;
-  }
-
-  .upword-context-panel {
-    margin-top: 12px;
+  .upword-example {
+    margin-top: 10px;
     padding: 10px 12px;
     border: 1px solid #bae6fd;
     border-radius: 12px;
     background: #f0f9ff;
     color: #334155;
     font-size: 13px;
-    overflow-y: auto;
   }
 
-  .upword-context-panel .upword-section-title {
+  .upword-example .upword-section-title {
     margin: 0 0 4px;
     color: #0369a1;
-  }
-
-  .upword-context-sentence {
-    margin-top: 6px;
-    color: #64748b;
-    font-size: 12px;
-    font-style: italic;
   }
 
   .upword-status {
@@ -287,16 +285,6 @@ const SHADOW_STYLES = `
     font: inherit;
     font-weight: 600;
     cursor: pointer;
-  }
-
-  .upword-context {
-    font-size: 12px;
-    color: #64748b;
-    margin-top: 6px;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
   }
 
   .upword-row {

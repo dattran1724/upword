@@ -7,6 +7,7 @@ const AuthPage = lazy(() => import('./pages/AuthPage'));
 const VocabPage = lazy(() => import('./pages/VocabPage'));
 const ReviewPage = lazy(() => import('./pages/ReviewPage'));
 const TestPage = lazy(() => import('./pages/TestPage'));
+const SprintPage = lazy(() => import('./pages/SprintPage'));
 
 function PageLoader() {
   return (
@@ -32,6 +33,7 @@ export default function App() {
               <Route path="/vocab"  element={<VocabPage />} />
               <Route path="/review" element={<ReviewPage />} />
               <Route path="/test"   element={<TestPage />} />
+              <Route path="/sprint" element={<SprintPage />} />
             </Route>
           </Route>
 

@@ -24,6 +24,7 @@ create table if not exists public.vocabularies (
     repetitions int not null default 0,
     interval int not null default 0,
     ease_factor float not null default 2.5,
+    wrong_count int not null default 0,
     next_review_at timestamptz not null default now(),
     created_at timestamptz not null default now()
 );
@@ -70,3 +71,5 @@ create policy "Users can delete their own vocabularies"
     on public.vocabularies
     for delete
     using (auth.uid() = user_id);
+
+ALTER TABLE vocabularies ADD COLUMN IF NOT EXISTS wrong_count int DEFAULT 0;
