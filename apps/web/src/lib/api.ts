@@ -85,6 +85,20 @@ export async function fetchDueVocabularies(): Promise<VocabularyItem[]> {
   return (data ?? []) as VocabularyItem[];
 }
 
+export async function fetchVocabulariesByRating(
+  rating: VocabularyItem['last_rating'],
+): Promise<VocabularyItem[]> {
+  if (!rating) throw new Error('Review rating is required.');
+
+  const { data, error } = await supabase
+    .from('vocabularies')
+    .select('*')
+    .eq('last_rating', rating)
+    .order('next_review_at', { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as VocabularyItem[];
+}
+
 export async function upsertVocabulary(
   vocab: Omit<VocabularyItem, 'id' | 'user_id' | 'created_at'>
 ): Promise<UpsertVocabularyResult> {
@@ -124,6 +138,7 @@ export async function updateSRSProgress(
     interval: number;
     ease_factor: number;
     next_review_at: string;
+    last_rating: NonNullable<VocabularyItem['last_rating']>;
   }
 ): Promise<void> {
   const { error } = await supabase

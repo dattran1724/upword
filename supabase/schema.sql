@@ -25,6 +25,7 @@ create table if not exists public.vocabularies (
     interval int not null default 0,
     ease_factor float not null default 2.5,
     wrong_count int not null default 0,
+    last_rating text,
     next_review_at timestamptz not null default now(),
     created_at timestamptz not null default now()
 );
@@ -73,3 +74,7 @@ create policy "Users can delete their own vocabularies"
     using (auth.uid() = user_id);
 
 ALTER TABLE vocabularies ADD COLUMN IF NOT EXISTS wrong_count int DEFAULT 0;
+ALTER TABLE public.vocabularies ADD COLUMN IF NOT EXISTS last_rating text;
+
+create index if not exists vocabularies_user_id_last_rating_idx
+    on public.vocabularies (user_id, last_rating, next_review_at);

@@ -25,6 +25,7 @@ export interface VocabularyItem {
   interval: number;
   ease_factor: number;
   wrong_count?: number;
+  last_rating?: ReviewRating | null;
   next_review_at: string;
   created_at: string;
 }

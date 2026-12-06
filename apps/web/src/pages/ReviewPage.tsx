@@ -1,9 +1,58 @@
 import { useState, useEffect, useCallback, startTransition, ViewTransition } from 'react';
 import { Link } from 'react-router-dom';
 import { Volume2, CheckCircle2, Loader2, Keyboard } from 'lucide-react';
-import { fetchDueVocabularies, updateSRSProgress } from '../lib/api';
+import {
+  fetchDueVocabularies,
+  fetchVocabulariesByRating,
+  updateSRSProgress,
+} from '../lib/api';
 import { calculateNextReview, playWordAudio } from '@upword/shared';
 import type { VocabularyItem, ReviewRating } from '@upword/shared';
+
+type ReviewMode = 'due' | ReviewRating;
+
+const REVIEW_MODES: { value: ReviewMode; label: string; activeClass: string }[] = [
+  { value: 'due', label: 'Đến hạn', activeClass: 'bg-primary-500 text-white' },
+  { value: 'again', label: 'Again', activeClass: 'bg-rose-500 text-white' },
+  { value: 'hard', label: 'Hard', activeClass: 'bg-amber-500 text-white' },
+  { value: 'good', label: 'Good', activeClass: 'bg-emerald-500 text-white' },
+  { value: 'easy', label: 'Easy', activeClass: 'bg-indigo-500 text-white' },
+];
+
+function ReviewModeSelector({
+  mode,
+  onChange,
+}: {
+  mode: ReviewMode;
+  onChange: (mode: ReviewMode) => void;
+}) {
+  return (
+    <nav
+      aria-label="Chọn nhóm từ để ôn"
+      className="mx-auto mb-6 flex w-full max-w-2xl flex-wrap justify-center gap-2"
+    >
+      {REVIEW_MODES.map(({ value, label, activeClass }) => (
+        <button
+          type="button"
+          key={value}
+          aria-pressed={mode === value}
+          onClick={() => onChange(value)}
+          className={`rounded-xl border px-4 py-2 text-sm font-semibold transition ${
+            mode === value
+              ? `${activeClass} border-transparent shadow-sm`
+              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function getModeLabel(mode: ReviewMode): string {
+  return REVIEW_MODES.find((item) => item.value === mode)?.label ?? 'Ôn tập';
+}
 
 interface RatingBtnProps {
   label: string;
@@ -58,19 +107,29 @@ export default function ReviewPage() {
   const [loading, setLoading] = useState(true);
   const [rating, setRating] = useState(false);
   const [done, setDone] = useState(false);
+  const [mode, setMode] = useState<ReviewMode>('due');
+  const [loadError, setLoadError] = useState('');
+  const [saveError, setSaveError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
-      const data = await fetchDueVocabularies();
+      const data = mode === 'due'
+        ? await fetchDueVocabularies()
+        : await fetchVocabulariesByRating(mode);
       setQueue(data);
       setIndex(0);
       setFlipped(false);
       setDone(data.length === 0);
+    } catch (error) {
+      setQueue([]);
+      setDone(false);
+      setLoadError(error instanceof Error ? error.message : 'Không thể tải danh sách ôn tập.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [mode]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -93,7 +152,12 @@ export default function ReviewPage() {
         interval: result.interval,
         ease_factor: result.easeFactor,
         next_review_at: result.nextReviewAt,
+        last_rating: r,
       });
+      setSaveError('');
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Không thể lưu kết quả ôn tập.');
+      return;
     } finally {
       setRating(false);
     }
@@ -142,25 +206,48 @@ export default function ReviewPage() {
     );
   }
 
-  if (done) {
+  if (loadError) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-6 p-6">
-        <div className="w-16 h-16 rounded-full bg-primary-50 flex items-center justify-center">
-          <CheckCircle2 className="w-8 h-8 text-primary-500" />
-        </div>
-        <div className="text-center">
-          <h2 className="text-2xl font-bold text-slate-900 mb-2">Hoàn thành phiên ôn tập!</h2>
-          <p className="text-slate-500 text-sm">Bạn đã ôn xong tất cả {queue.length} từ đến hạn hôm nay. Tuyệt vời!</p>
-        </div>
-        <div className="flex gap-3">
-          <Link to="/vocab" className="px-5 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition">
-            Về kho từ vựng
-          </Link>
-          <button onClick={load} className="px-5 py-2.5 rounded-xl bg-primary-500 hover:bg-primary-600 text-white text-sm font-semibold transition">
-            Làm mới
+      <main className="min-h-screen p-6 lg:p-8">
+        <ReviewModeSelector mode={mode} onChange={setMode} />
+        <div role="alert" className="mx-auto max-w-2xl rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+          <p>Không tải được nhóm “{getModeLabel(mode)}”: {loadError}</p>
+          <button type="button" onClick={() => void load()} className="mt-3 font-semibold underline">
+            Thử lại
           </button>
         </div>
-      </div>
+      </main>
+    );
+  }
+
+  if (done) {
+    return (
+      <main className="min-h-screen p-6 lg:p-8">
+        <ReviewModeSelector mode={mode} onChange={setMode} />
+        <div className="flex flex-col items-center justify-center gap-6 py-10">
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary-50">
+            <CheckCircle2 className="h-8 w-8 text-primary-500" />
+          </div>
+          <div className="text-center">
+            <h2 className="mb-2 text-2xl font-bold text-slate-900">
+              {mode === 'due' ? 'Hoàn thành phiên ôn tập!' : `Đã ôn hết nhóm ${getModeLabel(mode)}!`}
+            </h2>
+            <p className="text-sm text-slate-500">
+              {mode === 'due'
+                ? `Bạn đã ôn xong tất cả ${queue.length} từ đến hạn hôm nay.`
+                : `Không còn từ nào trong nhóm ${getModeLabel(mode)}. Hãy chọn nhóm khác hoặc quay lại sau khi phân loại thêm.`}
+            </p>
+          </div>
+          <div className="flex gap-3">
+            <Link to="/vocab" className="rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">
+              Về kho từ vựng
+            </Link>
+            <button type="button" onClick={() => void load()} className="rounded-xl bg-primary-500 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-primary-600">
+              Làm mới
+            </button>
+          </div>
+        </div>
+      </main>
     );
   }
 
@@ -169,10 +256,16 @@ export default function ReviewPage() {
   return (
     <ViewTransition enter="fade-in" exit="fade-out" default="none">
     <div className="min-h-screen flex flex-col p-6 lg:p-8">
+      <ReviewModeSelector mode={mode} onChange={setMode} />
+      {saveError && (
+        <p role="alert" className="mx-auto mb-4 w-full max-w-2xl rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {saveError}
+        </p>
+      )}
       {/* Progress bar */}
       <div className="max-w-2xl mx-auto w-full mb-6">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-sm font-medium text-slate-600">Phiên ôn tập</span>
+          <span className="text-sm font-medium text-slate-600">Ôn nhóm: {getModeLabel(mode)}</span>
           <span className="text-sm tabular font-semibold text-slate-900">{index + 1} / {queue.length}</span>
         </div>
         <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
