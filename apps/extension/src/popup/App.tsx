@@ -39,6 +39,7 @@ interface AuthResponse {
 
 interface SaveResponse {
   success: boolean;
+  duplicate?: boolean;
   data?: { meaning_vi?: string };
   error?: string;
 }
@@ -137,7 +138,9 @@ export default function App() {
         payload: { word },
       });
       if (response.success) {
-        setSaveMessage(`Đã lưu: ${word}${response.data?.meaning_vi ? ` - ${response.data.meaning_vi}` : ''}`);
+        setSaveMessage(response.duplicate
+          ? `Từ ${word} đã có trong kho — Đã cập nhật ngữ cảnh mới & đẩy vào mục Từ tử huyệt để ôn lại!`
+          : `Đã lưu: ${word}${response.data?.meaning_vi ? ` - ${response.data.meaning_vi}` : ''}`);
         setQuickWord('');
         await loadRecentWords();
       } else {
@@ -280,7 +283,18 @@ export default function App() {
           {savingWord ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
         </button>
       </form>
-      {saveMessage && <p aria-live="polite" className="mb-3 text-xs text-slate-600">{saveMessage}</p>}
+      {saveMessage && (
+        <p
+          aria-live="polite"
+          className={`mb-3 rounded-lg px-2.5 py-2 text-xs ${
+            saveMessage.startsWith('Từ ')
+              ? 'bg-amber-50 text-amber-800'
+              : 'text-slate-600'
+          }`}
+        >
+          {saveMessage}
+        </p>
+      )}
 
       <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-500">
         <BookOpen className="h-3.5 w-3.5" />

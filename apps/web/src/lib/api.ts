@@ -1,6 +1,71 @@
 import { supabase } from '../lib/supabase';
 import type { VocabularyItem } from '@upword/shared';
 
+export interface UpsertVocabularyResult {
+  vocabulary: VocabularyItem;
+  duplicate: boolean;
+}
+
+async function findVocabularyForUser(
+  word: string,
+  userId: string,
+): Promise<VocabularyItem | null> {
+  const { data, error } = await supabase
+    .from('vocabularies')
+    .select('*')
+    .eq('user_id', userId)
+    .ilike('word', word.trim())
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return data as VocabularyItem | null;
+}
+
+async function updateExistingVocabulary(
+  existing: VocabularyItem,
+  contextSentence?: string | null,
+  sourceUrl?: string | null,
+): Promise<UpsertVocabularyResult> {
+  const updates: Partial<VocabularyItem> = {
+    next_review_at: new Date().toISOString(),
+    wrong_count: (existing.wrong_count ?? 0) + 1,
+  };
+  if (contextSentence?.trim()) updates.context_sentence = contextSentence.trim();
+  if (sourceUrl?.trim()) updates.source_url = sourceUrl.trim();
+
+  const { data, error } = await supabase
+    .from('vocabularies')
+    .update(updates)
+    .eq('id', existing.id)
+    .select()
+    .single();
+  if (error) throw error;
+  return { vocabulary: data as VocabularyItem, duplicate: true };
+}
+
+export async function findVocabularyByWord(word: string): Promise<VocabularyItem | null> {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error('Not authenticated');
+  return findVocabularyForUser(word, user.id);
+}
+
+export async function refreshExistingVocabulary(
+  word: string,
+  contextSentence?: string,
+  sourceUrl?: string,
+): Promise<UpsertVocabularyResult> {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error('Not authenticated');
+
+  const existing = await findVocabularyForUser(word, user.id);
+  if (!existing) throw new Error('Từ vựng không còn trong kho. Vui lòng thử thêm lại.');
+  return updateExistingVocabulary(existing, contextSentence, sourceUrl);
+}
+
 export async function fetchVocabularies(): Promise<VocabularyItem[]> {
   const { data, error } = await supabase
     .from('vocabularies')
@@ -22,7 +87,7 @@ export async function fetchDueVocabularies(): Promise<VocabularyItem[]> {
 
 export async function upsertVocabulary(
   vocab: Omit<VocabularyItem, 'id' | 'user_id' | 'created_at'>
-): Promise<VocabularyItem> {
+): Promise<UpsertVocabularyResult> {
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -31,24 +96,9 @@ export async function upsertVocabulary(
   const normalizedWord = vocab.word.trim();
   if (!normalizedWord) throw new Error('Vui lòng nhập từ vựng.');
 
-  const { data: existing, error: findError } = await supabase
-    .from('vocabularies')
-    .select('id')
-    .eq('user_id', user.id)
-    .ilike('word', normalizedWord)
-    .limit(1)
-    .maybeSingle();
-  if (findError) throw findError;
-
+  const existing = await findVocabularyForUser(normalizedWord, user.id);
   if (existing) {
-    const { data, error } = await supabase
-      .from('vocabularies')
-      .update({ ...vocab, word: normalizedWord })
-      .eq('id', existing.id)
-      .select()
-      .single();
-    if (error) throw error;
-    return data as VocabularyItem;
+    return updateExistingVocabulary(existing, vocab.context_sentence, vocab.source_url);
   }
 
   const { data, error } = await supabase
@@ -56,8 +106,15 @@ export async function upsertVocabulary(
     .insert({ ...vocab, word: normalizedWord, user_id: user.id })
     .select()
     .single();
-  if (error) throw error;
-  return data as VocabularyItem;
+  if (!error) return { vocabulary: data as VocabularyItem, duplicate: false };
+
+  if (error.code === '23505') {
+    const racedDuplicate = await findVocabularyForUser(normalizedWord, user.id);
+    if (racedDuplicate) {
+      return updateExistingVocabulary(racedDuplicate, vocab.context_sentence, vocab.source_url);
+    }
+  }
+  throw error;
 }
 
 export async function updateSRSProgress(

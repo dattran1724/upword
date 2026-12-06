@@ -5,7 +5,15 @@ import {
   Sparkles, BookmarkCheck, Clock3, Layers,
   ExternalLink, Trash2, X
 } from 'lucide-react';
-import { fetchVocabularies, enrichVocab, upsertVocabulary, deleteVocabulary } from '../lib/api';
+import {
+  fetchVocabularies,
+  findVocabularyByWord,
+  enrichVocab,
+  upsertVocabulary,
+  refreshExistingVocabulary,
+  deleteVocabulary,
+} from '../lib/api';
+import type { UpsertVocabularyResult } from '../lib/api';
 import { playWordAudio } from '@upword/shared';
 import type { VocabularyItem } from '@upword/shared';
 import { Modal } from '../components/Modal';
@@ -41,7 +49,13 @@ function HighlightWord({ sentence, word }: { sentence: string; word: string }) {
   );
 }
 
-function AddWordModal({ onClose, onAdded }: { onClose: () => void; onAdded: (v: VocabularyItem) => void }) {
+function AddWordModal({
+  onClose,
+  onAdded,
+}: {
+  onClose: () => void;
+  onAdded: (result: UpsertVocabularyResult) => void;
+}) {
   const [word, setWord] = useState('');
   const [context, setContext] = useState('');
   const [loading, setLoading] = useState(false);
@@ -53,6 +67,14 @@ function AddWordModal({ onClose, onAdded }: { onClose: () => void; onAdded: (v: 
     setError(null);
     setLoading(true);
     try {
+      const existing = await findVocabularyByWord(word.trim());
+      if (existing) {
+        const result = await refreshExistingVocabulary(word.trim(), context.trim() || undefined);
+        onAdded(result);
+        onClose();
+        return;
+      }
+
       let enriched: Record<string, unknown>;
       try {
         enriched = await enrichVocab({
@@ -68,7 +90,7 @@ function AddWordModal({ onClose, onAdded }: { onClose: () => void; onAdded: (v: 
       }
 
       const now = new Date().toISOString();
-      const vocab = await upsertVocabulary({
+      const result = await upsertVocabulary({
         word: (enriched.word as string) || word.trim(),
         phonetic: (enriched.phonetic as string) ?? null,
         audio_url: (enriched.audio_url as string) ?? null,
@@ -76,7 +98,7 @@ function AddWordModal({ onClose, onAdded }: { onClose: () => void; onAdded: (v: 
         meaning_vi: (enriched.meaning_vi as string) || '',
         meanings_vi: (enriched.meanings_vi as string[]) ?? [(enriched.meaning_vi as string) || ''],
         toeic_context_meaning: (enriched.toeic_context_meaning as string) ?? null,
-        context_sentence: (enriched.context_sentence as string) ?? context.trim() ?? null,
+        context_sentence: (enriched.context_sentence as string) || context.trim() || null,
         source_url: null,
         word_family: (enriched.word_family as VocabularyItem['word_family']) ?? [],
         collocations: (enriched.collocations as string[]) ?? [],
@@ -86,7 +108,7 @@ function AddWordModal({ onClose, onAdded }: { onClose: () => void; onAdded: (v: 
         ease_factor: 2.5,
         next_review_at: now,
       });
-      onAdded(vocab);
+      onAdded(result);
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -326,6 +348,7 @@ export default function VocabPage() {
   const [filter, setFilter] = useState<FilterType>('all');
   const [addOpen, setAddOpen] = useState(false);
   const [detailVocab, setDetailVocab] = useState<VocabularyItem | null>(null);
+  const [saveNotice, setSaveNotice] = useState<{ word: string; duplicate: boolean } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -340,6 +363,20 @@ export default function VocabPage() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (!saveNotice) return;
+    const timeoutId = window.setTimeout(() => setSaveNotice(null), 6000);
+    return () => window.clearTimeout(timeoutId);
+  }, [saveNotice]);
+
+  const handleVocabularySaved = ({ vocabulary, duplicate }: UpsertVocabularyResult) => {
+    setVocabs((previous) => [
+      vocabulary,
+      ...previous.filter((item) => item.id !== vocabulary.id),
+    ]);
+    setSaveNotice({ word: vocabulary.word, duplicate });
+  };
 
   const handlePlay = (v: VocabularyItem) => void playWordAudio(v.word, v.audio_url);
 
@@ -380,6 +417,22 @@ export default function VocabPage() {
           Thêm từ nhanh
         </button>
       </div>
+
+      {saveNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`mb-5 rounded-xl border px-4 py-3 text-sm ${
+            saveNotice.duplicate
+              ? 'border-amber-200 bg-amber-50 text-amber-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+          }`}
+        >
+          {saveNotice.duplicate
+            ? `Từ ${saveNotice.word} đã có trong kho — Đã cập nhật ngữ cảnh mới & đẩy vào mục Từ tử huyệt để ôn lại!`
+            : `Đã lưu từ ${saveNotice.word} vào kho.`}
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-3 gap-4 mb-8">
@@ -448,7 +501,7 @@ export default function VocabPage() {
 
       {/* Add word modal */}
       <Modal isOpen={addOpen} onClose={() => setAddOpen(false)} title="Thêm từ vựng mới" size="md">
-        <AddWordModal onClose={() => setAddOpen(false)} onAdded={(v) => setVocabs((prev) => [v, ...prev])} />
+        <AddWordModal onClose={() => setAddOpen(false)} onAdded={handleVocabularySaved} />
       </Modal>
 
       {/* Detail modal */}

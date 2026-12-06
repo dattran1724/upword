@@ -86,6 +86,15 @@ interface VocabularyPayload {
   enriched?: Record<string, unknown>;
 }
 
+interface ExistingVocabulary {
+  id: string;
+  word: string;
+  meaning_vi: string;
+  context_sentence?: string | null;
+  source_url?: string | null;
+  wrong_count?: number | null;
+}
+
 async function getAuthenticatedSession() {
   await warmStorageCache();
   const supabase = getSupabaseClient();
@@ -93,6 +102,45 @@ async function getAuthenticatedSession() {
   if (error) throw error;
   if (!session) throw new Error('Not authenticated. Please sign in via the UpWORD popup.');
   return { supabase, session };
+}
+
+async function findExistingVocabulary(
+  supabase: ReturnType<typeof getSupabaseClient>,
+  userId: string,
+  word: string,
+): Promise<ExistingVocabulary | null> {
+  const { data, error } = await supabase
+    .from('vocabularies')
+    .select('id, word, meaning_vi, context_sentence, source_url, wrong_count')
+    .eq('user_id', userId)
+    .ilike('word', word.trim())
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(`DB error: ${error.message}`);
+  return data as ExistingVocabulary | null;
+}
+
+async function refreshExistingVocabulary(
+  supabase: ReturnType<typeof getSupabaseClient>,
+  existing: ExistingVocabulary,
+  contextSentence?: string,
+  sourceUrl?: string,
+): Promise<{ success: boolean; duplicate: true; data?: Record<string, unknown>; error?: string }> {
+  const updates: Record<string, unknown> = {
+    next_review_at: new Date().toISOString(),
+    wrong_count: (existing.wrong_count ?? 0) + 1,
+  };
+  if (contextSentence?.trim()) updates.context_sentence = contextSentence.trim();
+  if (sourceUrl?.trim()) updates.source_url = sourceUrl.trim();
+
+  const { data, error } = await supabase
+    .from('vocabularies')
+    .update(updates)
+    .eq('id', existing.id)
+    .select('id, word, meaning_vi, context_sentence, source_url, wrong_count, next_review_at')
+    .single();
+  if (error) return { success: false, duplicate: true, error: `DB error: ${error.message}` };
+  return { success: true, duplicate: true, data: data as Record<string, unknown> };
 }
 
 async function requestEnrichment(
@@ -150,7 +198,15 @@ async function handleEnrichVocabulary(payload: VocabularyPayload): Promise<{
   error?: string;
 }> {
   try {
-    const { session } = await getAuthenticatedSession();
+    const { supabase, session } = await getAuthenticatedSession();
+    const existing = await findExistingVocabulary(supabase, session.user.id, payload.word);
+    if (existing) {
+      return {
+        success: true,
+        data: { ...existing, already_saved: true },
+      };
+    }
+
     const enriched = await requestEnrichment(payload, session.access_token);
     if (typeof enriched.meaning_vi !== 'string' || !enriched.meaning_vi.trim()) {
       throw new Error('AI did not return a Vietnamese translation.');
@@ -166,9 +222,20 @@ async function handleSaveVocabulary(payload: {
   context_sentence?: string;
   source_url?: string;
   enriched?: Record<string, unknown>;
-}): Promise<{ success: boolean; error?: string; data?: unknown }> {
+}): Promise<{ success: boolean; duplicate?: boolean; error?: string; data?: unknown }> {
   try {
     const { supabase, session } = await getAuthenticatedSession();
+    const word = (payload.enriched?.word as string)?.trim() || payload.word.trim();
+    const existing = await findExistingVocabulary(supabase, session.user.id, word);
+    if (existing) {
+      return await refreshExistingVocabulary(
+        supabase,
+        existing,
+        payload.context_sentence,
+        payload.source_url,
+      );
+    }
+
     const enriched = payload.enriched ?? await requestEnrichment(payload, session.access_token);
     if (typeof enriched.meaning_vi !== 'string' || !enriched.meaning_vi.trim()) {
       throw new Error('AI did not return a Vietnamese translation.');
@@ -185,7 +252,7 @@ async function persistEnrichedVocabulary(
   userId: string,
   payload: VocabularyPayload,
   enriched: Record<string, unknown>,
-): Promise<{ success: boolean; error?: string; data?: unknown }> {
+): Promise<{ success: boolean; duplicate?: boolean; error?: string; data?: unknown }> {
   const record = {
     user_id: userId,
     word: (enriched.word as string)?.trim() || payload.word.trim(),
@@ -194,29 +261,33 @@ async function persistEnrichedVocabulary(
     source_url: enriched.source_url as string || payload.source_url?.trim() || null,
   };
 
-  const { data: existing, error: findError } = await supabase
-    .from('vocabularies')
-    .select('id')
-    .eq('user_id', userId)
-    .ilike('word', record.word)
-    .limit(1)
-    .maybeSingle();
-  if (findError) return { success: false, error: `DB error: ${findError.message}` };
-
+  const existing = await findExistingVocabulary(supabase, userId, record.word);
   if (existing) {
-    const { error: updateError } = await supabase
-      .from('vocabularies')
-      .update(record)
-      .eq('id', existing.id);
-    if (updateError) return { success: false, error: `DB error: ${updateError.message}` };
-  } else {
-    const { error: insertError } = await supabase
-      .from('vocabularies')
-      .insert(record);
-    if (insertError) return { success: false, error: `DB error: ${insertError.message}` };
+    return refreshExistingVocabulary(
+      supabase,
+      existing,
+      payload.context_sentence,
+      payload.source_url,
+    );
   }
 
-  return { success: true, data: enriched };
+  const { error: insertError } = await supabase
+    .from('vocabularies')
+    .insert(record);
+  if (!insertError) return { success: true, duplicate: false, data: enriched };
+
+  if (insertError.code === '23505') {
+    const racedDuplicate = await findExistingVocabulary(supabase, userId, record.word);
+    if (racedDuplicate) {
+      return refreshExistingVocabulary(
+        supabase,
+        racedDuplicate,
+        payload.context_sentence,
+        payload.source_url,
+      );
+    }
+  }
+  return { success: false, error: `DB error: ${insertError.message}` };
 }
 
 async function handleGetRecentVocab(): Promise<{

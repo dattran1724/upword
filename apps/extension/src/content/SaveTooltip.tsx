@@ -35,6 +35,7 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
   const [errorAction, setErrorAction] = useState<'lookup' | 'save' | 'example' | null>(null);
   const [generatingExample, setGeneratingExample] = useState(false);
   const [exampleGenerated, setExampleGenerated] = useState(false);
+  const [savedAsDuplicate, setSavedAsDuplicate] = useState(false);
   const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const scheduleAutoDismiss = (ms: number) => {
@@ -49,6 +50,7 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
     try {
       const response = await sendBackground<{
         success: boolean;
+        duplicate?: boolean;
         data?: EnrichedWord;
         error?: string;
       }>({
@@ -86,18 +88,20 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
     try {
       const response = await sendBackground<{
         success: boolean;
+        duplicate?: boolean;
         data?: EnrichedWord;
         error?: string;
       }>({
         type: 'SAVE_VOCABULARY',
         payload: {
           word,
-          context_sentence: contextSentence || undefined,
+          context_sentence: (exampleGenerated ? enriched.context_sentence : contextSentence) || undefined,
           source_url: sourceUrl,
           enriched,
         },
       });
       if (!response.success) throw new Error(response.error || 'Không thể lưu từ.');
+      setSavedAsDuplicate(Boolean(response.duplicate));
       setState('success');
       scheduleAutoDismiss(3000);
     } catch (error) {
@@ -140,9 +144,15 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
   if (state === 'success') {
     return (
       <div className="upword-card" role="status" aria-live="polite">
-        <div className="upword-toast upword-toast-success">
+        <div className={`upword-toast ${savedAsDuplicate ? 'upword-toast-duplicate' : 'upword-toast-success'}`}>
           <span aria-hidden="true">✓</span>
-          <span>Đã lưu: <strong>{word}</strong></span>
+          {savedAsDuplicate ? (
+            <span>
+              Từ <strong>{word}</strong> đã có trong kho — Đã cập nhật ngữ cảnh mới &amp; đẩy vào mục Từ tử huyệt để ôn lại!
+            </span>
+          ) : (
+            <span>Đã lưu: <strong>{word}</strong></span>
+          )}
         </div>
       </div>
     );

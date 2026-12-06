@@ -347,6 +347,7 @@ const SHADOW_STYLES = `
     animation: upword-fadein 0.2s ease;
   }
   .upword-toast-success { background: #ecfdf5; color: #065f46; }
+  .upword-toast-duplicate { background: #fffbeb; color: #92400e; }
   .upword-toast-error   { background: #fff1f2; color: #9f1239; }
 
   .upword-spinner {
