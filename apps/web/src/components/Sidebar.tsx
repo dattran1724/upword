@@ -2,6 +2,10 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import { BookOpen, LayoutDashboard, FlipHorizontal, GraduationCap, LogOut, Zap } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
+interface NavLinkState {
+  isActive: boolean;
+}
+
 const NAV_ITEMS = [
   { to: '/vocab',  icon: LayoutDashboard, label: 'Từ vựng' },
   { to: '/review', icon: FlipHorizontal,  label: 'Ôn tập'  },
@@ -36,7 +40,7 @@ export function Sidebar() {
           <NavLink
             key={to}
             to={to}
-            className={({ isActive }) =>
+            className={({ isActive }: NavLinkState) =>
               `flex min-w-20 flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-xs font-medium transition-colors md:min-w-0 md:flex-row md:justify-start md:gap-3 md:px-3 md:py-2.5 md:text-sm ${
                 isActive
                   ? 'bg-primary-50 text-primary-700'
@@ -44,7 +48,7 @@ export function Sidebar() {
               }`
             }
           >
-            {({ isActive }) => (
+            {({ isActive }: NavLinkState) => (
               <>
                 <Icon className={`w-4.5 h-4.5 ${isActive ? 'text-primary-600' : 'text-slate-400'}`} strokeWidth={2} />
                 {label}
