@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { generateComprehensiveTest, gradeTest } from '../testGenerator';
+import { generateComprehensiveTest, generateSprintQuestions, gradeTest } from '../testGenerator';
 import { VocabularyItem, QuizQuestion } from '../types';
 
 const mockVocabList: VocabularyItem[] = [
@@ -62,6 +62,49 @@ const mockVocabList: VocabularyItem[] = [
 ];
 
 describe('Test Generator (generateComprehensiveTest & gradeTest)', () => {
+  describe('generateSprintQuestions', () => {
+    it('creates a cloze typing question for each item with the full vocabulary record', () => {
+      const questions = generateSprintQuestions(mockVocabList, 'cloze_typing');
+
+      expect(questions).toHaveLength(mockVocabList.length);
+      expect(questions.every((question) => question.type === 'cloze_typing')).toBe(true);
+      expect(questions[0].vocab.meaning_vi).toBe(mockVocabList[0].meaning_vi);
+      expect(questions[0].vocab.context_sentence).toBe(mockVocabList[0].context_sentence);
+      expect(questions[0].meaningVi).toBe(mockVocabList[0].meaning_vi);
+      expect(questions[0].toeicContextMeaning).toBe(mockVocabList[0].toeic_context_meaning);
+      expect(questions[0].contextSentence).toContain('______');
+      expect(questions[0].contextSentence).not.toContain('implement');
+      expect(questions[0].letterHint).toBe('i _ _ _ _ _ _ _ _');
+      expect(questions[0].letterCount).toBe(9);
+      expect(questions[0].correctAnswer).toBe(mockVocabList[0].word);
+    });
+
+    it('creates mixed 50/50 spelling and dictation questions', () => {
+      const vocabWithAudio = mockVocabList.map((vocab, index) => (
+        index === 0 ? { ...vocab, audio_url: 'https://example.com/audio.mp3' } : vocab
+      ));
+      const questions = generateSprintQuestions(vocabWithAudio, 'mixed');
+
+      expect(questions.filter((question) => question.type === 'cloze_typing')).toHaveLength(2);
+      expect(questions.filter((question) => question.type === 'audio_dictation')).toHaveLength(2);
+      expect(questions.some((question) => question.vocab.audio_url)).toBe(true);
+    });
+
+    it('creates four distinct TOEIC meaning choices including the correct meaning', () => {
+      const questions = generateSprintQuestions(mockVocabList, 'fast_meaning_quiz');
+
+      expect(questions.every((question) => question.type === 'fast_meaning_quiz')).toBe(true);
+      for (const question of questions) {
+        expect(question.options).toHaveLength(4);
+        expect(new Set(question.options).size).toBe(4);
+        expect(question.options).toContain(question.correctAnswer);
+        expect(question.correctAnswer).toBe(
+          question.vocab.toeic_context_meaning || question.vocab.meaning_vi,
+        );
+      }
+    });
+  });
+
   describe('generateComprehensiveTest', () => {
     it('returns empty array when vocabList is empty', () => {
       const questions = generateComprehensiveTest([]);

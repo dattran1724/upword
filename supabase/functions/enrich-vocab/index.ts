@@ -13,7 +13,7 @@ interface EnrichRequestBody {
   word: string;
   context_sentence?: string;
   source_url?: string;
-  mode?: "quick";
+  mode?: "quick" | "example";
 }
 
 interface WordFamilyItem {
@@ -128,6 +128,15 @@ const quickResponseSchema = {
   required: ["word", "meaning_vi", "suggested_context_sentence"],
 };
 
+const exampleResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    word: { type: "STRING" },
+    suggested_context_sentence: { type: "STRING" },
+  },
+  required: ["word", "suggested_context_sentence"],
+};
+
 /**
  * Gọi Free Dictionary API để lấy audio url (.mp3)
  */
@@ -176,10 +185,16 @@ async function callGeminiAnalysis(
   word: string,
   contextSentence: string | undefined,
   apiKey: string,
-  mode: "quick" | "full",
+  mode: "quick" | "example" | "full",
 ): Promise<GeminiEnrichResult> {
-  const prompt = mode === "quick"
-    ? `Bạn là từ điển Anh-Việt. Hãy trả về nghĩa tiếng Việt ngắn gọn, phổ biến nhất của từ tiếng Anh và một ví dụ đơn giản, tự nhiên.
+  const prompt = mode === "example"
+    ? `Bạn là giáo viên tiếng Anh. Hãy viết đúng một câu ví dụ tiếng Anh ngắn gọn, tự nhiên, phù hợp với từ vựng được cung cấp.
+- Từ vựng: "${word}"
+
+Không dùng, suy luận hoặc nhắc đến bất kỳ câu hay bối cảnh nào từ trang web. Câu ví dụ phải chứa chính xác từ vựng mục tiêu.
+Chỉ trả về JSON gồm "word" và "suggested_context_sentence".`
+    : mode === "quick"
+      ? `Bạn là từ điển Anh-Việt. Hãy trả về nghĩa tiếng Việt ngắn gọn, phổ biến nhất của từ tiếng Anh và một ví dụ đơn giản, tự nhiên.
 - Từ: "${word}"
 ${contextSentence ? `- Câu ví dụ có sẵn: "${contextSentence}"` : ""}
 
@@ -187,7 +202,7 @@ Chỉ trả về JSON gồm:
 - "word": từ tiếng Anh
 - "meaning_vi": một nghĩa tiếng Việt ngắn, trực tiếp
 - "suggested_context_sentence": nếu có câu ví dụ, giữ nguyên câu đó; nếu không, tạo một câu tiếng Anh ngắn có chứa từ mục tiêu.`
-    : `Bạn là một chuyên gia khảo thí và biên soạn tài liệu TOEIC chuyên sâu.
+      : `Bạn là một chuyên gia khảo thí và biên soạn tài liệu TOEIC chuyên sâu.
 Hãy tra cứu và phân tích từ vựng tiếng Anh sau đây. Trước tiên liệt kê đầy đủ các nghĩa tiếng Việt thông dụng của từ theo từng từ loại; sau đó phân tích riêng nghĩa phù hợp ngữ cảnh công sở/TOEIC:
 - Từ vựng mục tiêu: "${word}"
 ${contextSentence ? `- Câu ngữ cảnh trích xuất: "${contextSentence}"` : ""}
@@ -213,7 +228,11 @@ Yêu cầu phân tích:
     ],
     generationConfig: {
       responseMimeType: "application/json",
-      responseSchema: mode === "quick" ? quickResponseSchema : responseSchema,
+      responseSchema: mode === "quick"
+        ? quickResponseSchema
+        : mode === "example"
+          ? exampleResponseSchema
+          : responseSchema,
       temperature: 0.2,
     },
   };
@@ -221,8 +240,8 @@ Yêu cầu phân tích:
   const candidateModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
 
   let lastError: Error | null = null;
-  const maxAttempts = mode === "quick" ? 1 : 2;
-  const timeoutMs = mode === "quick" ? 8000 : 12000;
+  const maxAttempts = mode === "full" ? 2 : 1;
+  const timeoutMs = mode === "full" ? 12000 : 8000;
 
   for (const model of candidateModels) {
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -298,7 +317,11 @@ serve(async (req: Request) => {
     // 3. Parse and validate JSON request body
     const body: EnrichRequestBody = await req.json();
     const { word, context_sentence, source_url } = body;
-    const mode = body.mode === "quick" ? "quick" : "full";
+    const mode = body.mode === "quick"
+      ? "quick"
+      : body.mode === "example"
+        ? "example"
+        : "full";
 
     if (!word || typeof word !== "string" || !word.trim()) {
       return new Response(
@@ -324,14 +347,35 @@ serve(async (req: Request) => {
       );
     }
 
-    // Keep pronunciation lookup out of the quick path to reduce latency.
+    // Keep pronunciation lookup out of lightweight requests to reduce latency.
     const [geminiResult, audioUrl] = await Promise.all([
-      callGeminiAnalysis(trimmedWord, context_sentence, geminiApiKey, mode),
-      mode === "quick" ? Promise.resolve(null) : fetchAudioUrl(trimmedWord),
+      callGeminiAnalysis(
+        trimmedWord,
+        mode === "example" ? undefined : context_sentence,
+        geminiApiKey,
+        mode,
+      ),
+      mode === "full" ? fetchAudioUrl(trimmedWord) : Promise.resolve(null),
     ]);
     const enrichedResult = geminiResult;
 
-    const responseData = mode === "quick" ? {
+    if (
+      mode === "example"
+      && !enrichedResult.suggested_context_sentence?.toLowerCase().includes(trimmedWord.toLowerCase())
+    ) {
+      return new Response(
+        JSON.stringify({ error: "AI did not return an example containing the selected word." }),
+        {
+          status: 502,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    const responseData = mode === "example" ? {
+      word: enrichedResult.word || trimmedWord,
+      context_sentence: enrichedResult.suggested_context_sentence || null,
+    } : mode === "quick" ? {
       word: enrichedResult.word || trimmedWord,
       meaning_vi: enrichedResult.meaning_vi,
       context_sentence: enrichedResult.suggested_context_sentence || context_sentence || null,

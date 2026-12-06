@@ -295,9 +295,9 @@ const SHADOW_STYLES = `
     flex-shrink: 0;
   }
 
+  .upword-btn-example,
   .upword-btn-save {
     flex: 1;
-    background: #10b981;
     color: #ffffff;
     border: none;
     border-radius: 10px;
@@ -311,6 +311,10 @@ const SHADOW_STYLES = `
     justify-content: center;
     gap: 6px;
   }
+  .upword-btn-example { background: #0284c7; }
+  .upword-btn-example:hover { background: #0369a1; }
+  .upword-btn-example:disabled { background: #94a3b8; cursor: not-allowed; }
+  .upword-btn-save { background: #10b981; }
   .upword-btn-save:hover { background: #059669; }
   .upword-btn-save:disabled { background: #94a3b8; cursor: not-allowed; }
 
@@ -326,7 +330,8 @@ const SHADOW_STYLES = `
     transition: background-color 150ms ease, color 150ms ease;
   }
   .upword-btn-dismiss:hover { background: #f1f5f9; color: #0f172a; }
-  .upword-btn-save:focus-visible, .upword-btn-dismiss:focus-visible, .upword-retry:focus-visible {
+  .upword-btn-example:focus-visible, .upword-btn-save:focus-visible,
+  .upword-btn-dismiss:focus-visible, .upword-retry:focus-visible {
     outline: 3px solid #0ea5e9;
     outline-offset: 2px;
   }

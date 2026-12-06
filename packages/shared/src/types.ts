@@ -71,7 +71,24 @@ export interface SRSCalculationResult {
   next_review_at: Date;
 }
 
-export type QuestionType = 'multiple_choice' | 'cloze' | 'cloze_typing' | 'audio_dictation';
+export type SprintQuestionType = 'cloze_typing' | 'audio_dictation' | 'fast_meaning_quiz';
+export type QuestionType = 'multiple_choice' | 'cloze' | SprintQuestionType;
+
+export interface SprintQuestion {
+  id: string;
+  type: SprintQuestionType;
+  vocab: VocabularyItem;
+  options: string[];
+  correctAnswer: string;
+  meaningVi: string;
+  toeicContextMeaning?: string | null;
+  partOfSpeech?: string | null;
+  contextSentence?: string | null;
+  phonetic?: string | null;
+  audioUrl?: string | null;
+  letterHint?: string;
+  letterCount?: number;
+}
 
 export interface QuizQuestion {
   id: string;

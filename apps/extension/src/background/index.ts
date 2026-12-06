@@ -42,6 +42,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         .catch((err) => sendResponse({ success: false, error: String(err) }));
       return true;
 
+    case 'GENERATE_WORD_EXAMPLE':
+      handleGenerateWordExample(message.payload)
+        .then((result) => sendResponse(result))
+        .catch((err) => sendResponse({ success: false, error: String(err) }));
+      return true;
+
     case 'GET_RECENT_VOCAB':
       handleGetRecentVocab()
         .then((result) => sendResponse(result))
@@ -91,20 +97,24 @@ async function getAuthenticatedSession() {
 
 async function requestEnrichment(
   payload: VocabularyPayload,
-  accessToken: string
+  accessToken: string,
+  mode: 'quick' | 'example' = 'quick',
 ): Promise<Record<string, unknown>> {
+  const requestBody = mode === 'example'
+    ? { word: payload.word.trim(), mode }
+    : {
+      word: payload.word.trim(),
+      context_sentence: payload.context_sentence,
+      source_url: payload.source_url,
+      mode,
+    };
   const response = await fetch(EDGE_FUNCTION_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${accessToken}`,
     },
-    body: JSON.stringify({
-      word: payload.word.trim(),
-      context_sentence: payload.context_sentence,
-      source_url: payload.source_url,
-      mode: 'quick',
-    }),
+    body: JSON.stringify(requestBody),
   });
 
   if (!response.ok) {
@@ -112,6 +122,26 @@ async function requestEnrichment(
     throw new Error(`AI enrichment failed: ${response.status} ${errorText}`);
   }
   return await response.json() as Record<string, unknown>;
+}
+
+async function handleGenerateWordExample(payload: { word: string }): Promise<{
+  success: boolean;
+  data?: Record<string, unknown>;
+  error?: string;
+}> {
+  try {
+    const word = payload.word?.trim();
+    if (!word) throw new Error('A vocabulary word is required to generate an example.');
+
+    const { session } = await getAuthenticatedSession();
+    const example = await requestEnrichment({ word }, session.access_token, 'example');
+    if (typeof example.context_sentence !== 'string' || !example.context_sentence.trim()) {
+      throw new Error('AI did not return an example sentence.');
+    }
+    return { success: true, data: example };
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 async function handleEnrichVocabulary(payload: VocabularyPayload): Promise<{

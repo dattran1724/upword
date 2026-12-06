@@ -32,7 +32,9 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
   const [state, setState] = useState<State>('loading');
   const [enriched, setEnriched] = useState<EnrichedWord | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
-  const [errorAction, setErrorAction] = useState<'lookup' | 'save' | null>(null);
+  const [errorAction, setErrorAction] = useState<'lookup' | 'save' | 'example' | null>(null);
+  const [generatingExample, setGeneratingExample] = useState(false);
+  const [exampleGenerated, setExampleGenerated] = useState(false);
   const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const scheduleAutoDismiss = (ms: number) => {
@@ -105,6 +107,36 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
     }
   };
 
+  const handleGenerateExample = async () => {
+    if (state !== 'ready' || generatingExample) return;
+    setGeneratingExample(true);
+    setErrorMsg('');
+    setErrorAction(null);
+    try {
+      const response = await sendBackground<{
+        success: boolean;
+        data?: { context_sentence?: string };
+        error?: string;
+      }>({
+        type: 'GENERATE_WORD_EXAMPLE',
+        payload: { word },
+      });
+      const sentence = response.data?.context_sentence?.trim();
+      if (!response.success || !sentence) {
+        throw new Error(response.error || 'Không thể tạo câu ví dụ.');
+      }
+      setEnriched((current) => current
+        ? { ...current, context_sentence: sentence }
+        : current);
+      setExampleGenerated(true);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : String(error));
+      setErrorAction('example');
+    } finally {
+      setGeneratingExample(false);
+    }
+  };
+
   if (state === 'success') {
     return (
       <div className="upword-card" role="status" aria-live="polite">
@@ -133,12 +165,17 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
           </p>
         )}
 
-        {(state === 'error' || errorAction === 'save') && (
+        {(state === 'error' || errorAction === 'save' || errorAction === 'example') && (
           <div className="upword-error" role="alert">
             <p>{errorMsg}</p>
-            {errorAction !== 'save' && (
+            {errorAction === 'lookup' && (
               <button type="button" className="upword-retry" onClick={() => void loadTranslation()}>
                 Thử tra lại
+              </button>
+            )}
+            {errorAction === 'example' && (
+              <button type="button" className="upword-retry" onClick={() => void handleGenerateExample()}>
+                Thử tạo ví dụ lại
               </button>
             )}
           </div>
@@ -149,7 +186,13 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
             <div className="upword-section-title">Nghĩa</div>
             <p className="upword-meaning">{enriched.meaning_vi}</p>
             <div className="upword-example">
-              <div className="upword-section-title">Ví dụ</div>
+              <div className="upword-section-title">
+                {exampleGenerated
+                  ? 'Ví dụ do UpWORD tạo'
+                  : contextSentence
+                    ? 'Ví dụ theo ngữ cảnh trang'
+                    : 'Ví dụ'}
+              </div>
               <p>{enriched.context_sentence || contextSentence}</p>
             </div>
           </>
@@ -159,9 +202,24 @@ export default function SaveTooltip({ word, contextSentence, sourceUrl, onDismis
       <div className="upword-row">
         <button
           type="button"
+          className="upword-btn-example"
+          onClick={() => void handleGenerateExample()}
+          disabled={state !== 'ready' || generatingExample}
+        >
+          {generatingExample ? (
+            <>
+              <span className="upword-spinner" />
+              Đang tạo…
+            </>
+          ) : (
+            'Tạo ví dụ'
+          )}
+        </button>
+        <button
+          type="button"
           className="upword-btn-save"
           onClick={() => void handleSave()}
-          disabled={state !== 'ready'}
+          disabled={state !== 'ready' || generatingExample}
         >
           {state === 'saving' ? (
             <>

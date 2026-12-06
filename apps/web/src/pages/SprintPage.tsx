@@ -9,6 +9,7 @@ import {
   Flame,
   Keyboard,
   Loader2,
+  MessageCircle,
   RotateCcw,
   Target,
   Volume2,
@@ -20,19 +21,14 @@ import {
   getLast48hVocab,
   getTodayVocabCount,
   getTopWrongVocab,
+  generateSprintQuestions,
   playWordAudio,
 } from '@upword/shared';
-import type { VocabularyItem } from '@upword/shared';
+import type { SprintQuestion, SprintQuestionType, VocabularyItem } from '@upword/shared';
 import { adjustWrongCount, fetchVocabularies } from '../lib/api';
 
 type Screen = 'dashboard' | 'drill' | 'summary';
-type RunMode = 'hot' | 'all' | 'wrong' | 'retry' | 'stage';
-type DrillType = 'cloze_typing' | 'audio_dictation';
-
-interface DrillQuestion {
-  vocab: VocabularyItem;
-  type: DrillType;
-}
+type RunMode = 'hot' | 'all' | 'meaning' | 'wrong' | 'retry' | 'stage';
 
 interface StatCardProps {
   icon: LucideIcon;
@@ -79,20 +75,9 @@ function shuffle<T>(items: T[]): T[] {
   return shuffled;
 }
 
-function getClozeSentence(vocab: VocabularyItem): string {
-  const sentence = vocab.context_sentence?.trim()
+function getContextSentence(vocab: VocabularyItem): string {
+  return vocab.context_sentence?.trim()
     || `The team discussed ${vocab.word} during the business meeting.`;
-  const escapedWord = vocab.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const expression = new RegExp(`\\b${escapedWord}\\b`, 'i');
-  return expression.test(sentence)
-    ? sentence.replace(expression, '______')
-    : `${sentence} (______ )`;
-}
-
-function getLetterHint(word: string): string {
-  return Array.from(word).map((letter, index) => (
-    /\s/.test(letter) ? ' ' : index === 0 ? letter.toLowerCase() : '_'
-  )).join('');
 }
 
 function getCompletedStages(): number[] {
@@ -115,16 +100,17 @@ export default function SprintPage() {
 
   const [screen, setScreen] = useState<Screen>('dashboard');
   const [runMode, setRunMode] = useState<RunMode>('all');
-  const [questions, setQuestions] = useState<DrillQuestion[]>([]);
+  const [questions, setQuestions] = useState<SprintQuestion[]>([]);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [answer, setAnswer] = useState('');
   const [answered, setAnswered] = useState(false);
   const [isCorrect, setIsCorrect] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
+  const [skipped, setSkipped] = useState(false);
   const [wrongWords, setWrongWords] = useState<VocabularyItem[]>([]);
   const [correctCount, setCorrectCount] = useState(0);
   const [remainingMs, setRemainingMs] = useState(10_000);
-  const [savingCount, setSavingCount] = useState(false);
+  const [savingQuestionIds, setSavingQuestionIds] = useState<string[]>([]);
   const [actionError, setActionError] = useState('');
 
   const answerInputRef = useRef<HTMLInputElement>(null);
@@ -132,10 +118,18 @@ export default function SprintPage() {
   const startedAtRef = useRef(0);
   const elapsedTotalRef = useRef(0);
   const advanceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const submitRef = useRef<(value: string, didTimeout?: boolean) => void>(() => undefined);
+  const submitRef = useRef<(
+    value: string,
+    reason?: 'answer' | 'timeout' | 'skip',
+  ) => void>(() => undefined);
   const advanceRef = useRef<() => void>(() => undefined);
   const playedQuestionRef = useRef<string | null>(null);
+  const playedFeedbackRef = useRef<string | null>(null);
   const currentQuestion = questions[questionIndex];
+  const savingCount = Boolean(
+    currentQuestion && savingQuestionIds.includes(currentQuestion.id),
+  );
+  const timeLimitMs = currentQuestion?.type === 'fast_meaning_quiz' ? 5000 : 10_000;
 
   const loadVocabularies = useCallback(async () => {
     setLoading(true);
@@ -168,10 +162,12 @@ export default function SprintPage() {
       return;
     }
     const orderedWords = mode === 'wrong' ? words : shuffle(words);
-    const nextQuestions = orderedWords.map((vocab, index) => ({
-      vocab,
-      type: mode === 'hot' || index % 2 === 0 ? 'cloze_typing' as const : 'audio_dictation' as const,
-    }));
+    const questionType: SprintQuestionType | 'mixed' = mode === 'hot'
+      ? 'cloze_typing'
+      : mode === 'meaning'
+        ? 'fast_meaning_quiz'
+        : 'mixed';
+    const nextQuestions = generateSprintQuestions(orderedWords, questionType);
 
     if (advanceTimeoutRef.current) clearTimeout(advanceTimeoutRef.current);
     setActionError('');
@@ -182,9 +178,10 @@ export default function SprintPage() {
     setAnswered(false);
     setIsCorrect(false);
     setTimedOut(false);
+    setSkipped(false);
     setWrongWords([]);
     setCorrectCount(0);
-    setRemainingMs(10_000);
+    setRemainingMs(questionType === 'fast_meaning_quiz' ? 5000 : 10_000);
     elapsedTotalRef.current = 0;
     if (mode === 'stage' && stageIndex !== undefined) {
       setRunMode('stage');
@@ -218,6 +215,7 @@ export default function SprintPage() {
     answeredRef.current = false;
     setIsCorrect(false);
     setTimedOut(false);
+    setSkipped(false);
     setRemainingMs(10_000);
     setActionError('');
   }, [questionIndex, questions.length, runMode]);
@@ -226,23 +224,27 @@ export default function SprintPage() {
     advanceRef.current = advanceQuestion;
   }, [advanceQuestion]);
 
-  const submitAnswer = useCallback(async (rawAnswer: string, didTimeout = false) => {
+  const submitAnswer = useCallback(async (
+    rawAnswer: string,
+    reason: 'answer' | 'timeout' | 'skip' = 'answer',
+  ) => {
     if (!currentQuestion || answeredRef.current) return;
     answeredRef.current = true;
     setAnswered(true);
-    setSavingCount(true);
-    setTimedOut(didTimeout);
+    setSavingQuestionIds((ids) => [...ids, currentQuestion.id]);
+    setTimedOut(reason === 'timeout');
+    setSkipped(reason === 'skip');
 
     const elapsed = startedAtRef.current ? Math.max(0, performance.now() - startedAtRef.current) : 0;
     elapsedTotalRef.current += elapsed;
     const normalizedAnswer = rawAnswer.trim().toLowerCase().replace(/\s+/g, ' ');
-    const normalizedCorrect = currentQuestion.vocab.word.trim().toLowerCase().replace(/\s+/g, ' ');
-    const correct = !didTimeout && normalizedAnswer === normalizedCorrect;
+    const normalizedCorrect = currentQuestion.correctAnswer.trim().toLowerCase().replace(/\s+/g, ' ');
+    const correct = reason === 'answer' && normalizedAnswer === normalizedCorrect;
     setIsCorrect(correct);
     setAnswer(rawAnswer);
 
-    if (didTimeout) {
-      advanceTimeoutRef.current = setTimeout(() => advanceRef.current(), 1200);
+    if (correct) {
+      advanceTimeoutRef.current = setTimeout(() => advanceRef.current(), 1500);
     }
 
     try {
@@ -255,20 +257,22 @@ export default function SprintPage() {
           await adjustWrongCount(currentQuestion.vocab.id, -1);
         }
       }
-      setVocabularies((items) => items.map((item) => item.id === currentQuestion.vocab.id
-        ? { ...item, wrong_count: Math.max(0, (item.wrong_count ?? 0) + (correct && runMode === 'wrong' ? -1 : correct ? 0 : 1)) }
-        : item));
+      setVocabularies((items) => items.map((item) => {
+        if (item.id !== currentQuestion.vocab.id) return item;
+        const change = correct && runMode === 'wrong' ? -1 : correct ? 0 : 1;
+        return { ...item, wrong_count: Math.max(0, (item.wrong_count ?? 0) + change) };
+      }));
     } catch (error) {
       setActionError(error instanceof Error ? `Không lưu được điểm yếu: ${error.message}` : 'Không lưu được điểm yếu.');
     } finally {
-      setSavingCount(false);
+      setSavingQuestionIds((ids) => ids.filter((id) => id !== currentQuestion.id));
     }
 
   }, [currentQuestion, runMode]);
 
   useEffect(() => {
-    submitRef.current = (value, didTimeout) => {
-      void submitAnswer(value, didTimeout);
+    submitRef.current = (value, reason) => {
+      void submitAnswer(value, reason);
     };
   }, [submitAnswer]);
 
@@ -276,9 +280,9 @@ export default function SprintPage() {
     if (screen !== 'drill' || !currentQuestion) return;
     answeredRef.current = false;
     startedAtRef.current = performance.now();
-    setRemainingMs(10_000);
-    answerInputRef.current?.focus();
-    if (currentQuestion.type === 'audio_dictation') {
+    setRemainingMs(currentQuestion.type === 'fast_meaning_quiz' ? 5000 : 10_000);
+    if (currentQuestion.type !== 'fast_meaning_quiz') answerInputRef.current?.focus();
+    if (currentQuestion.type === 'audio_dictation' || currentQuestion.type === 'fast_meaning_quiz') {
       const questionKey = `${questionIndex}:${currentQuestion.vocab.id}`;
       if (playedQuestionRef.current !== questionKey) {
         playedQuestionRef.current = questionKey;
@@ -288,18 +292,26 @@ export default function SprintPage() {
   }, [screen, questionIndex, currentQuestion]);
 
   useEffect(() => {
+    if (screen !== 'drill' || !answered || !currentQuestion) return;
+    const questionKey = `${questionIndex}:${currentQuestion.vocab.id}`;
+    if (playedFeedbackRef.current === questionKey) return;
+    playedFeedbackRef.current = questionKey;
+    void playWordAudio(currentQuestion.vocab.word, currentQuestion.vocab.audio_url);
+  }, [screen, answered, questionIndex, currentQuestion]);
+
+  useEffect(() => {
     if (screen !== 'drill' || !timerEnabled || answered) return;
     const timerStartedAt = performance.now();
     const intervalId = window.setInterval(() => {
-      const nextRemaining = Math.max(0, 10_000 - (performance.now() - timerStartedAt));
+      const nextRemaining = Math.max(0, timeLimitMs - (performance.now() - timerStartedAt));
       setRemainingMs(nextRemaining);
       if (nextRemaining <= 0) {
         window.clearInterval(intervalId);
-        submitRef.current('', true);
+        submitRef.current('', 'timeout');
       }
     }, 40);
     return () => window.clearInterval(intervalId);
-  }, [screen, questionIndex, timerEnabled, answered]);
+  }, [screen, questionIndex, timerEnabled, answered, timeLimitMs]);
 
   useEffect(() => {
     if (screen !== 'drill' || currentQuestion?.type !== 'audio_dictation') return;
@@ -319,15 +331,32 @@ export default function SprintPage() {
     void submitAnswer(answer);
   };
 
+  useEffect(() => {
+    if (screen !== 'drill') return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !answeredRef.current) {
+        event.preventDefault();
+        submitRef.current('', 'skip');
+      } else if (event.key === 'Enter' && answeredRef.current) {
+        event.preventDefault();
+        advanceRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [screen]);
+
   const retryWrongWords = () => {
     beginRun(wrongWords, 'retry');
   };
 
-  const timerColor = remainingMs <= 3000
+  const timerColor = remainingMs <= timeLimitMs * 0.3
     ? 'bg-rose-500'
-    : remainingMs <= 6000
+    : remainingMs <= timeLimitMs * 0.6
       ? 'bg-amber-500'
       : 'bg-primary-500';
+
+  const startFastMeaningRun = () => beginRun(vocabularies, 'meaning');
 
   if (loading) {
     return (
@@ -354,13 +383,13 @@ export default function SprintPage() {
           </div>
           <label className="flex cursor-pointer items-center gap-3 self-start rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:self-auto">
             <span className="text-sm font-semibold text-slate-800">Áp lực phòng thi</span>
-            <span className="text-xs text-slate-500">(10 giây/câu)</span>
+            <span className="text-xs text-slate-500">(10 giây gõ/nghe · 5 giây nghĩa)</span>
             <input
               type="checkbox"
               checked={timerEnabled}
               onChange={(event) => setTimerEnabled(event.target.checked)}
               className="peer sr-only"
-              aria-label="Bật đồng hồ 10 giây cho mỗi câu"
+              aria-label="Bật đồng hồ đếm ngược cho mỗi câu"
             />
             <span className={`relative h-6 w-11 rounded-full transition-colors ${timerEnabled ? 'bg-primary-500' : 'bg-slate-300'} after:absolute after:left-1 after:top-1 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform ${timerEnabled ? 'after:translate-x-5' : ''}`} aria-hidden="true" />
           </label>
@@ -430,6 +459,24 @@ export default function SprintPage() {
             </div>
           </article>
 
+          <article className="flex flex-col rounded-2xl border border-sky-100 bg-white p-6 shadow-sm">
+            <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
+              <MessageCircle className="h-5 w-5" />
+            </div>
+            <h2 className="text-lg font-bold text-slate-900">Phản xạ nghĩa siêu tốc</h2>
+            <p className="mt-1 flex-1 text-sm leading-6 text-slate-600">
+              Nhìn từ tiếng Anh, nghe phát âm và chọn nhanh nghĩa TOEIC trong 5 giây.
+            </p>
+            <button
+              type="button"
+              onClick={startFastMeaningRun}
+              disabled={!vocabularies.length}
+              className="mt-5 inline-flex items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-3 text-sm font-bold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Luyện {vocabularies.length} từ <ArrowRight className="h-4 w-4" />
+            </button>
+          </article>
+
           <article className="flex flex-col rounded-2xl border border-rose-100 bg-white p-6 shadow-sm lg:col-span-2">
             <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-rose-50 text-rose-700">
               <Flame className="h-5 w-5" />
@@ -497,7 +544,7 @@ export default function SprintPage() {
     const vocab = currentQuestion.vocab;
     const total = questions.length;
     const progress = ((questionIndex + 1) / total) * 100;
-    const hint = getLetterHint(vocab.word);
+    const hint = currentQuestion.letterHint ?? '';
 
     return (
       <main className="mx-auto flex min-h-[calc(100vh-3rem)] max-w-3xl flex-col px-5 py-6 pb-24 md:min-h-screen md:px-8 md:py-8 md:pb-10">
@@ -505,28 +552,31 @@ export default function SprintPage() {
           <div className="mb-6">
             <div className="mb-2 flex items-center justify-between text-xs font-semibold text-slate-500">
               <span>Thời gian</span>
-              <span className={`tabular-nums text-sm ${remainingMs <= 3000 ? 'text-rose-600' : remainingMs <= 6000 ? 'text-amber-600' : 'text-slate-700'}`}>
+              <span className={`tabular-nums text-sm ${remainingMs <= timeLimitMs * 0.3 ? 'text-rose-600' : remainingMs <= timeLimitMs * 0.6 ? 'text-amber-600' : 'text-slate-700'}`}>
                 {(remainingMs / 1000).toFixed(1)}s
               </span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-slate-200">
               <div
                 className={`h-full rounded-full ${timerColor}`}
-                style={{ width: `${(remainingMs / 10_000) * 100}%`, transition: 'width 40ms linear, background-color 200ms ease' }}
+                style={{ width: `${(remainingMs / timeLimitMs) * 100}%`, transition: 'width 40ms linear, background-color 200ms ease' }}
               />
             </div>
           </div>
         )}
 
         <header className="mb-6 flex items-center justify-between gap-3">
-          <button type="button" onClick={() => setScreen('dashboard')} className="inline-flex items-center gap-2 rounded-lg px-2 py-2 text-sm font-semibold text-slate-500 hover:bg-white hover:text-slate-900">
+          <button type="button" onClick={() => {
+            if (advanceTimeoutRef.current) clearTimeout(advanceTimeoutRef.current);
+            setScreen('dashboard');
+          }} className="inline-flex items-center gap-2 rounded-lg px-2 py-2 text-sm font-semibold text-slate-500 hover:bg-white hover:text-slate-900">
             <ArrowLeft className="h-4 w-4" /> Rời phiên
           </button>
           <div className="text-right">
             <p className="text-sm font-bold text-slate-900">
               Câu <span className="tabular-nums">{questionIndex + 1}</span> / <span className="tabular-nums">{total}</span>
             </p>
-            <p className="text-xs text-slate-500">{runMode === 'hot' ? 'Dò nóng' : runMode === 'wrong' ? 'Diệt từ tử huyệt' : runMode === 'stage' ? 'Dò theo chặng' : 'Cấp tốc'}</p>
+            <p className="text-xs text-slate-500">{runMode === 'hot' ? 'Dò nóng' : runMode === 'wrong' ? 'Diệt từ tử huyệt' : runMode === 'stage' ? 'Dò theo chặng' : runMode === 'meaning' ? 'Phản xạ nghĩa' : 'Cấp tốc'}</p>
           </div>
         </header>
 
@@ -543,20 +593,25 @@ export default function SprintPage() {
                   <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{vocab.part_of_speech}</span>
                 )}
               </div>
-              <p className="text-sm font-semibold text-slate-500">Nghĩa công sở / TOEIC</p>
-              <p className="mt-1 text-lg font-bold leading-relaxed text-slate-900">
+              <p className="text-sm font-semibold text-slate-500">Dịch nghĩa Việt → Anh</p>
+              <p className="mt-2 text-2xl font-extrabold leading-relaxed text-slate-900 sm:text-3xl">
                 {vocab.toeic_context_meaning || vocab.meaning_vi}
               </p>
+              {vocab.toeic_context_meaning && vocab.toeic_context_meaning !== vocab.meaning_vi && (
+                <p className="mt-2 text-sm leading-6 text-slate-600">
+                  Nghĩa phổ biến: {vocab.meaning_vi}
+                </p>
+              )}
               <div className="mt-6 rounded-2xl border border-sky-100 bg-sky-50 p-5">
                 <p className="mb-2 text-xs font-bold text-sky-700">Hoàn thành câu ngữ cảnh</p>
-                <p className="text-base leading-7 text-slate-800">{getClozeSentence(vocab)}</p>
+                <p className="text-base leading-7 text-slate-800">{currentQuestion.contextSentence}</p>
               </div>
               <p className="mt-5 text-sm text-slate-500">
                 Gợi ý: <span className="font-mono font-bold tracking-widest text-slate-700">{hint}</span>
-                <span className="ml-2">({Array.from(vocab.word.replace(/\s/g, '')).length} chữ cái)</span>
+                <span className="ml-2">({currentQuestion.letterCount} chữ cái)</span>
               </p>
             </>
-          ) : (
+          ) : currentQuestion.type === 'audio_dictation' ? (
             <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
               <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-sky-50 text-sky-600">
                 <AudioLines className="h-8 w-8" />
@@ -570,43 +625,118 @@ export default function SprintPage() {
                 <Volume2 className="h-4 w-4" /> Nghe lại
               </button>
             </div>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center py-8 text-center">
+              <span className="rounded-full bg-sky-50 px-3 py-1 text-xs font-bold text-sky-700">Phản xạ nghĩa · Anh → Việt</span>
+              <h2 className="mt-5 text-3xl font-extrabold text-slate-900">{vocab.word}</h2>
+              {vocab.phonetic && <p className="mt-2 text-base text-slate-500">{vocab.phonetic}</p>}
+              <button
+                type="button"
+                onClick={() => void playWordAudio(vocab.word, vocab.audio_url)}
+                className="mt-4 inline-flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm font-bold text-sky-700 hover:bg-sky-100"
+              >
+                <Volume2 className="h-4 w-4" /> Nghe phát âm
+              </button>
+              <p className="mt-6 text-sm font-semibold text-slate-600">Chọn nghĩa tiếng Việt đúng</p>
+            </div>
           )}
 
-          <form onSubmit={handleAnswerSubmit} className="mt-8 border-t border-slate-100 pt-6">
-            <label htmlFor="sprint-answer" className="mb-2 block text-sm font-bold text-slate-700">
-              {currentQuestion.type === 'audio_dictation' ? 'Gõ từ bạn vừa nghe' : 'Nhập đáp án'}
-            </label>
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <input
-                ref={answerInputRef}
-                id="sprint-answer"
-                name="answer"
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                value={answer}
-                onChange={(event) => setAnswer(event.target.value)}
-                disabled={answered}
-                placeholder="Gõ đáp án rồi nhấn Enter…"
-                className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100 disabled:bg-slate-50"
-              />
-              {!answered ? (
-                <button type="submit" disabled={!answer.trim() || savingCount} className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary-500 px-6 py-3 text-sm font-bold text-white hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-50">
-                  Kiểm tra <Keyboard className="h-4 w-4" />
+          {currentQuestion.type === 'fast_meaning_quiz' && !answered && (
+            <div className="mt-6 grid gap-3 border-t border-slate-100 pt-6 sm:grid-cols-2">
+              {currentQuestion.options.map((option, index) => (
+                <button
+                  type="button"
+                  key={`${currentQuestion.id}-${option}`}
+                  onClick={() => void submitAnswer(option)}
+                  disabled={savingCount}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-4 text-left text-sm font-semibold leading-6 text-slate-700 transition-colors hover:border-sky-300 hover:bg-sky-50 disabled:opacity-60"
+                >
+                  <span className="mr-3 inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-500">{String.fromCharCode(65 + index)}</span>
+                  {option}
                 </button>
-              ) : (
-                <button type="button" disabled={savingCount} onClick={advanceQuestion} className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-6 py-3 text-sm font-bold text-white hover:bg-slate-700 disabled:opacity-50">
-                  Câu tiếp <ArrowRight className="h-4 w-4" />
-                </button>
-              )}
+              ))}
             </div>
-          </form>
+          )}
+
+          {currentQuestion.type !== 'fast_meaning_quiz' && (
+            <form onSubmit={handleAnswerSubmit} className="mt-8 border-t border-slate-100 pt-6">
+              <label htmlFor="sprint-answer" className="mb-2 block text-sm font-bold text-slate-700">
+                {currentQuestion.type === 'audio_dictation' ? 'Gõ từ bạn vừa nghe' : 'Nhập đáp án tiếng Anh'}
+              </label>
+              <div className="flex flex-col gap-3 sm:flex-row">
+                <input
+                  ref={answerInputRef}
+                  id="sprint-answer"
+                  name="answer"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={answer}
+                  onChange={(event) => setAnswer(event.target.value)}
+                  disabled={answered}
+                  placeholder="Gõ đáp án rồi nhấn Enter…"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100 disabled:bg-slate-50"
+                />
+                {!answered && (
+                  <button type="submit" disabled={!answer.trim() || savingCount} className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary-500 px-6 py-3 text-sm font-bold text-white hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-50">
+                    Kiểm tra <Keyboard className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+
+          {!answered && (
+            <button
+              type="button"
+              onClick={() => submitRef.current('', 'skip')}
+              disabled={savingCount}
+              className="mt-4 self-start rounded-lg px-3 py-2 text-sm font-semibold text-slate-500 hover:bg-slate-50 hover:text-slate-800 disabled:opacity-50"
+            >
+              Bỏ qua / Xem đáp án ngay <span className="ml-1 text-xs text-slate-400">(Esc)</span>
+            </button>
+          )}
 
           {answered && (
-            <div role="status" aria-live="polite" className={`mt-4 rounded-xl border px-4 py-3 text-sm ${isCorrect ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'}`}>
-              <p className="font-bold">{timedOut ? 'Hết giờ.' : isCorrect ? 'Chính xác.' : 'Chưa đúng.'}</p>
-              {!isCorrect && <p className="mt-1">Đáp án: <strong>{vocab.word}</strong></p>}
-              {savingCount && <p className="mt-1 text-xs">Đang lưu kết quả…</p>}
+            <div
+              role="status"
+              aria-live="polite"
+              className={`mt-6 rounded-2xl border p-5 ${isCorrect ? 'border-emerald-200 bg-emerald-50/70' : 'border-rose-200 bg-rose-50/70'}`}
+            >
+              <div className={`mb-4 font-bold ${isCorrect ? 'text-emerald-800' : 'text-rose-800'}`}>
+                {timedOut ? 'Hết giờ.' : skipped ? 'Đã bỏ qua.' : isCorrect ? 'Chính xác.' : 'Chưa đúng.'}
+                {!isCorrect && <span className="ml-2">Đáp án: {vocab.word}</span>}
+                {savingCount && <span className="ml-2 text-xs font-medium">Đang lưu kết quả…</span>}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xl font-extrabold text-slate-900">{vocab.word}</h2>
+                {vocab.phonetic && <span className="text-sm text-slate-600">{vocab.phonetic}</span>}
+                <button
+                  type="button"
+                  onClick={() => void playWordAudio(vocab.word, vocab.audio_url)}
+                  aria-label={`Nghe phát âm ${vocab.word}`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <Volume2 className="h-4 w-4" /> Nghe
+                </button>
+              </div>
+              <p className="mt-3 text-sm font-bold text-slate-600">Nghĩa tiếng Việt</p>
+              <p className="mt-1 text-base font-semibold leading-7 text-slate-900">{vocab.meaning_vi}</p>
+              {vocab.toeic_context_meaning && vocab.toeic_context_meaning !== vocab.meaning_vi && (
+                <>
+                  <p className="mt-3 text-sm font-bold text-slate-600">Nghĩa trong ngữ cảnh TOEIC</p>
+                  <p className="mt-1 text-sm leading-6 text-slate-800">{vocab.toeic_context_meaning}</p>
+                </>
+              )}
+              <div className="mt-4 rounded-xl border border-sky-100 bg-white/80 p-4">
+                <p className="text-xs font-bold text-sky-700">Câu ngữ cảnh đầy đủ</p>
+                <p className="mt-1 text-sm leading-6 text-slate-800">{getContextSentence(vocab)}</p>
+              </div>
+              {!isCorrect && (
+                <button type="button" onClick={advanceQuestion} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white hover:bg-slate-700">
+                  Tiếp tục <ArrowRight className="h-4 w-4" />
+                </button>
+              )}
             </div>
           )}
           {actionError && <p role="alert" className="mt-3 text-sm text-rose-700">{actionError}</p>}

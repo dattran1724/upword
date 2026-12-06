@@ -1,4 +1,11 @@
-import { VocabularyItem, QuizQuestion, QuizResult, QuestionResultDetail } from './types';
+import {
+  VocabularyItem,
+  QuizQuestion,
+  QuizResult,
+  QuestionResultDetail,
+  SprintQuestion,
+  SprintQuestionType,
+} from './types';
 
 // Fallback plausible TOEIC workplace meanings when vocabList has few items
 const TOEIC_FALLBACK_MEANINGS = [
@@ -34,6 +41,106 @@ function shuffleArray<T>(array: T[]): T[] {
     [result[i], result[j]] = [result[j], result[i]];
   }
   return result;
+}
+
+function getToeicMeaning(vocab: VocabularyItem): string {
+  return vocab.toeic_context_meaning?.trim() || vocab.meaning_vi.trim();
+}
+
+function getSprintLetterHint(word: string): string {
+  return Array.from(word)
+    .map((letter, index) => (
+      /\s/.test(letter) ? '' : index === 0 ? letter.toLowerCase() : '_'
+    ))
+    .filter(Boolean)
+    .join(' ');
+}
+
+function maskSprintContext(sentence: string, word: string): string {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const expression = new RegExp(`\\b${escaped}\\b`, 'i');
+  if (expression.test(sentence)) return sentence.replace(expression, '______');
+
+  const index = sentence.toLowerCase().indexOf(word.toLowerCase());
+  if (index >= 0) {
+    return `${sentence.slice(0, index)}______${sentence.slice(index + word.length)}`;
+  }
+  return `${sentence} (______ )`;
+}
+
+/**
+ * Builds sprint drills for spelling, listening, meaning recognition, or a 50/50 mix.
+ */
+export function generateSprintQuestions(
+  vocabList: VocabularyItem[],
+  mode: SprintQuestionType | 'mixed',
+): SprintQuestion[] {
+  if (!vocabList.length) return [];
+
+  return vocabList.map((vocab, index) => {
+    const type: SprintQuestionType = mode === 'mixed'
+      ? index % 2 === 0 ? 'cloze_typing' : 'audio_dictation'
+      : mode;
+    const fullContext = vocab.context_sentence?.trim()
+      || `The team discussed ${vocab.word} during the business meeting.`;
+    const correctAnswer = type === 'fast_meaning_quiz'
+      ? getToeicMeaning(vocab)
+      : vocab.word;
+    const sharedQuestionFields = {
+      meaningVi: vocab.meaning_vi,
+      toeicContextMeaning: vocab.toeic_context_meaning,
+      partOfSpeech: vocab.part_of_speech,
+      contextSentence: type === 'cloze_typing'
+        ? maskSprintContext(fullContext, vocab.word)
+        : fullContext,
+      phonetic: vocab.phonetic,
+      audioUrl: vocab.audio_url,
+    };
+
+    if (type !== 'fast_meaning_quiz') {
+      return {
+        id: `sprint-${type}-${vocab.id}-${index}`,
+        type,
+        vocab,
+        options: [],
+        correctAnswer,
+        ...sharedQuestionFields,
+        ...(type === 'cloze_typing' && {
+          letterHint: getSprintLetterHint(vocab.word),
+          letterCount: Array.from(vocab.word.replace(/\s/g, '')).length,
+        }),
+      };
+    }
+
+    const otherMeanings = vocabList
+      .filter((item) => item.id !== vocab.id)
+      .map(getToeicMeaning)
+      .filter((meaning) => meaning && meaning.toLowerCase() !== correctAnswer.toLowerCase());
+    const distractors: string[] = [];
+    for (const meaning of otherMeanings) {
+      if (!distractors.some((item) => item.toLowerCase() === meaning.toLowerCase())) {
+        distractors.push(meaning);
+      }
+    }
+    const fallbackMeanings = TOEIC_FALLBACK_MEANINGS.filter(
+      (meaning) => meaning.toLowerCase() !== correctAnswer.toLowerCase(),
+    );
+    for (const meaning of shuffleArray(fallbackMeanings)) {
+      if (distractors.length >= 3) break;
+      if (!distractors.some((item) => item.toLowerCase() === meaning.toLowerCase())) {
+        distractors.push(meaning);
+      }
+    }
+
+    return {
+      id: `sprint-${type}-${vocab.id}-${index}`,
+      type,
+      vocab,
+      options: shuffleArray([correctAnswer, ...shuffleArray(distractors).slice(0, 3)]),
+      correctAnswer,
+      ...sharedQuestionFields,
+    };
+  });
 }
 
 /**
