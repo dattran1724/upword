@@ -3,15 +3,17 @@ import { Link } from 'react-router-dom';
 import { Volume2, CheckCircle2, Loader2, Keyboard } from 'lucide-react';
 import {
   fetchDueVocabularies,
+  fetchVocabularies,
   fetchVocabulariesByRating,
   updateSRSProgress,
 } from '../lib/api';
 import { calculateNextReview, playWordAudio } from '@upword/shared';
 import type { VocabularyItem, ReviewRating } from '@upword/shared';
 
-type ReviewMode = 'due' | ReviewRating;
+type ReviewMode = 'all' | 'due' | ReviewRating;
 
 const REVIEW_MODES: { value: ReviewMode; label: string; activeClass: string }[] = [
+  { value: 'all', label: 'Toàn bộ', activeClass: 'bg-sky-600 text-white' },
   { value: 'due', label: 'Đến hạn', activeClass: 'bg-primary-500 text-white' },
   { value: 'again', label: 'Again', activeClass: 'bg-rose-500 text-white' },
   { value: 'hard', label: 'Hard', activeClass: 'bg-amber-500 text-white' },
@@ -52,6 +54,15 @@ function ReviewModeSelector({
 
 function getModeLabel(mode: ReviewMode): string {
   return REVIEW_MODES.find((item) => item.value === mode)?.label ?? 'Ôn tập';
+}
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    const message = error.message;
+    if (typeof message === 'string') return message;
+  }
+  return fallback;
 }
 
 interface RatingBtnProps {
@@ -115,9 +126,11 @@ export default function ReviewPage() {
     setLoading(true);
     setLoadError('');
     try {
-      const data = mode === 'due'
-        ? await fetchDueVocabularies()
-        : await fetchVocabulariesByRating(mode);
+      const data = mode === 'all'
+        ? await fetchVocabularies()
+        : mode === 'due'
+          ? await fetchDueVocabularies()
+          : await fetchVocabulariesByRating(mode);
       setQueue(data);
       setIndex(0);
       setFlipped(false);
@@ -125,7 +138,7 @@ export default function ReviewPage() {
     } catch (error) {
       setQueue([]);
       setDone(false);
-      setLoadError(error instanceof Error ? error.message : 'Không thể tải danh sách ôn tập.');
+      setLoadError(getErrorMessage(error, 'Không thể tải danh sách ôn tập.'));
     } finally {
       setLoading(false);
     }
@@ -156,7 +169,7 @@ export default function ReviewPage() {
       });
       setSaveError('');
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : 'Không thể lưu kết quả ôn tập.');
+      setSaveError(getErrorMessage(error, 'Không thể lưu kết quả ôn tập.'));
       return;
     } finally {
       setRating(false);
@@ -230,12 +243,18 @@ export default function ReviewPage() {
           </div>
           <div className="text-center">
             <h2 className="mb-2 text-2xl font-bold text-slate-900">
-              {mode === 'due' ? 'Hoàn thành phiên ôn tập!' : `Đã ôn hết nhóm ${getModeLabel(mode)}!`}
+              {mode === 'all'
+                ? 'Đã ôn hết toàn bộ kho từ!'
+                : mode === 'due'
+                  ? 'Hoàn thành phiên ôn tập!'
+                  : `Đã ôn hết nhóm ${getModeLabel(mode)}!`}
             </h2>
             <p className="text-sm text-slate-500">
-              {mode === 'due'
-                ? `Bạn đã ôn xong tất cả ${queue.length} từ đến hạn hôm nay.`
-                : `Không còn từ nào trong nhóm ${getModeLabel(mode)}. Hãy chọn nhóm khác hoặc quay lại sau khi phân loại thêm.`}
+              {mode === 'all'
+                ? `Bạn đã ôn xong ${queue.length} từ trong kho.`
+                : mode === 'due'
+                  ? `Bạn đã ôn xong tất cả ${queue.length} từ đến hạn hôm nay.`
+                  : `Không còn từ nào trong nhóm ${getModeLabel(mode)}. Hãy chọn nhóm khác hoặc quay lại sau khi phân loại thêm.`}
             </p>
           </div>
           <div className="flex gap-3">
@@ -265,7 +284,9 @@ export default function ReviewPage() {
       {/* Progress bar */}
       <div className="max-w-2xl mx-auto w-full mb-6">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-sm font-medium text-slate-600">Ôn nhóm: {getModeLabel(mode)}</span>
+          <span className="text-sm font-medium text-slate-600">
+            {mode === 'all' ? 'Ôn toàn bộ kho từ' : `Ôn nhóm: ${getModeLabel(mode)}`}
+          </span>
           <span className="text-sm tabular font-semibold text-slate-900">{index + 1} / {queue.length}</span>
         </div>
         <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">

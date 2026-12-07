@@ -95,7 +95,23 @@ export async function fetchVocabulariesByRating(
     .select('*')
     .eq('last_rating', rating)
     .order('next_review_at', { ascending: true });
-  if (error) throw error;
+  if (error) {
+    const errorMessage = error.message.toLowerCase();
+    const missingRatingColumn = error.code === '42703'
+      || error.code === 'PGRST204'
+      || (errorMessage.includes('last_rating')
+        && (errorMessage.includes('schema cache')
+          || errorMessage.includes('does not exist')
+          || errorMessage.includes('could not find')));
+
+    if (missingRatingColumn) {
+      throw new Error(
+        "Supabase chưa có cột last_rating. Mở SQL Editor của project Supabase và chạy: ALTER TABLE public.vocabularies ADD COLUMN IF NOT EXISTS last_rating text;",
+      );
+    }
+
+    throw new Error(`Không thể tải nhóm ôn tập: ${error.message}`);
+  }
   return (data ?? []) as VocabularyItem[];
 }
 
